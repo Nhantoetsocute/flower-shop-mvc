@@ -1,0 +1,90 @@
+{
+  "architecture": "MobileNetV2 (ImageNet, 4-View TTA) + Power-L2 Normalization + SVM (RBF Kernel)",
+  "img_size": [
+    224,
+    224
+  ],
+  "classes": [
+    "boCongAnh",
+    "cucHoaMi",
+    "hoaHong",
+    "huongDuong",
+    "tulip"
+  ],
+  "train_samples": 3452,
+  "test_samples": 865,
+  "cv_tuning": [
+    {
+      "C": 1.0,
+      "cv_mean": 91.51,
+      "cv_std": 0.7
+    },
+    {
+      "C": 2.0,
+      "cv_mean": 91.8,
+      "cv_std": 0.29
+    },
+    {
+      "C": 3.0,
+      "cv_mean": 92.15,
+      "cv_std": 0.21
+    },
+    {
+      "C": 5.0,
+      "cv_mean": 92.06,
+      "cv_std": 0.19
+    },
+    {
+      "C": 10.0,
+      "cv_mean": 92.09,
+      "cv_std": 0.21
+    }
+  ],
+  "best_c": 3.0,
+  "metrics": {
+    "cv_accuracy_mean": 92.15,
+    "cv_accuracy_std": 0.21,
+    "test_accuracy": 90.87,
+    "test_macro_f1": 90.73,
+    "test_log_loss": 0.2571,
+    "test_roc_auc_ovr": 0.9909,
+    "best_c": 3.0
+  },
+  "confusion_matrix": [
+    [
+      192,
+      9,
+      1,
+      7,
+      2
+    ],
+    [
+      7,
+      139,
+      2,
+      1,
+      4
+    ],
+    [
+      0,
+      2,
+      140,
+      6,
+      9
+    ],
+    [
+      7,
+      3,
+      2,
+      134,
+      1
+    ],
+    [
+      0,
+      2,
+      13,
+      1,
+      181
+    ]
+  ]
+}

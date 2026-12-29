@@ -1,0 +1,4 @@
+#!/bin/sh
+ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$ROOT_DIR/backend" || exit 1
+exec "$ROOT_DIR/.venv/bin/uvicorn" main:app --reload --port 8000
