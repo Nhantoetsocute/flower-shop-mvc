@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from models.database import get_db
 from models.entities import NguoiDung, DonHang, ChiTietDonHang
 from models.schemas import TaoDonHangRequest, CapNhatTrangThaiDonRequest
@@ -9,6 +9,7 @@ from controllers.order_controller import (
     lay_don_hang_cua_user, huy_don_hang_cua_user,
     tao_lai_thanh_toan_vnpay, xac_thuc_ket_qua_vnpay, tao_phan_hoi_vnpay_test,
 )
+from controllers.sepay_controller import trang_thai_thanh_toan_sepay
 
 router = APIRouter(prefix="/api/don-hang", tags=["Quản lý Đơn hàng"])
 
@@ -52,6 +53,15 @@ def thanh_toan_lai_vnpay(
     return tao_lai_thanh_toan_vnpay(don_id, user, db, request.client.host if request.client else "127.0.0.1")
 
 
+@router.get("/{don_id}/sepay")
+def thong_tin_thanh_toan_sepay(
+    don_id: int,
+    user: NguoiDung = Depends(lay_nguoi_dung_hien_tai),
+    db: Session = Depends(get_db),
+):
+    return trang_thai_thanh_toan_sepay(don_id, user, db)
+
+
 @router.get("/cua-toi")
 def lich_su_don_hang_user(
     user: NguoiDung = Depends(lay_nguoi_dung_hien_tai),
@@ -71,6 +81,7 @@ def lich_su_don_hang_user(
         "maGiaoDichVnpay": order.maGiaoDichVnpay,
         "nganHangVnpay": order.nganHangVnpay,
         "thoiGianThanhToan": order.thoiGianThanhToan,
+        "soTienDaNhan": sum(gd.soTien for gd in order.giaoDichSepay),
         "trangThai": order.trangThai,
         "ngayTao": order.ngayTao,
         "chiTiet": [{
@@ -109,6 +120,7 @@ def danh_sach_don_admin(
         .options(
             joinedload(DonHang.chiTiet).joinedload(ChiTietDonHang.sanPham),
             joinedload(DonHang.nguoiDat),
+            selectinload(DonHang.giaoDichSepay),
         )
         .order_by(DonHang.id.desc())
         .all()
@@ -128,6 +140,7 @@ def danh_sach_don_admin(
         "maGiaoDichVnpay": order.maGiaoDichVnpay,
         "nganHangVnpay": order.nganHangVnpay,
         "thoiGianThanhToan": order.thoiGianThanhToan,
+        "soTienDaNhan": sum(gd.soTien for gd in order.giaoDichSepay),
         "trangThai": order.trangThai,
         "nguoiDuyetId": order.nguoiDuyetId,
         "ngayTao": order.ngayTao,

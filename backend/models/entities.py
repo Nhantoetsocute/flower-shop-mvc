@@ -1,5 +1,5 @@
 from sqlalchemy import (
-    Column, Integer, String, Text, DECIMAL, Float,
+    Column, Integer, BigInteger, String, Text, DECIMAL, Float,
     Enum, TIMESTAMP, ForeignKey, SmallInteger, func
 )
 from sqlalchemy.orm import relationship
@@ -51,7 +51,7 @@ class DonHang(Base):
     diaChiGiao = Column(Text, nullable=False)
     ghiChu = Column(Text, nullable=True)
     tongTien = Column(DECIMAL(12, 2), nullable=False)
-    phuongThucThanhToan = Column(Enum("tienMat", "chuyenKhoan"), nullable=False, default="tienMat")
+    phuongThucThanhToan = Column(Enum("tienMat", "chuyenKhoan", "sepay"), nullable=False, default="tienMat")
     maGiaoDichVnpay = Column(String(50), nullable=True)
     nganHangVnpay = Column(String(30), nullable=True)
     thoiGianThanhToan = Column(TIMESTAMP, nullable=True)
@@ -67,6 +67,20 @@ class DonHang(Base):
 
     chiTiet = relationship("ChiTietDonHang", back_populates="donHang", cascade="all, delete-orphan")
     nguoiDat = relationship("NguoiDung", foreign_keys=[nguoiDungId])
+    giaoDichSepay = relationship("GiaoDichSepay", viewonly=True)
+
+
+class GiaoDichSepay(Base):
+    __tablename__ = "giaoDichSepay"
+
+    # id giao dịch (UUID) của SePay làm khóa chính để một giao dịch không bị cộng hai lần.
+    id = Column(String(36), primary_key=True)
+    # NULL: có mã DH nhưng không khớp đơn SePay nào, quản trị viên đối soát.
+    donHangId = Column(Integer, ForeignKey("donHang.id", ondelete="RESTRICT"), nullable=True, index=True)
+    soTien = Column(BigInteger, nullable=False)
+    noiDung = Column(String(255))
+    maThamChieu = Column(String(64), nullable=True)
+    ngayNhan = Column(TIMESTAMP, server_default=func.current_timestamp())
 
 
 class ChiTietDonHang(Base):

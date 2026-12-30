@@ -72,7 +72,7 @@ class TaoDonHangRequest(BaseModel):
     sdtNguoiNhan: str
     diaChiGiao: str
     ghiChu: Optional[str] = None
-    phuongThucThanhToan: Literal["tienMat", "chuyenKhoan"] = "tienMat"
+    phuongThucThanhToan: Literal["tienMat", "chuyenKhoan", "sepay"] = "tienMat"
     danhSachSanPham: List[MonHangItem]
 
 

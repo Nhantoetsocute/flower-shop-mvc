@@ -2,10 +2,12 @@ from datetime import datetime
 import random
 from fastapi import HTTPException
 from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from models.entities import DonHang, ChiTietDonHang, SanPhamHoa, NguoiDung
 from models.schemas import TaoDonHangRequest, CapNhatTrangThaiDonRequest
 from controllers.vnpay_helper import tao_url_thanh_toan_vnpay, kiem_tra_chu_ky_vnpay, tao_url_ket_qua_test, VNP_TMN_CODE
+from controllers.sepay_controller import dong_bo, hoan_ton_kho, tong_da_nhan
+from controllers.sepay_helper import da_cau_hinh
 
 
 def tao_don_hang(data: TaoDonHangRequest, user: NguoiDung, db: Session, ip_addr: str = "127.0.0.1"):
@@ -13,12 +15,14 @@ def tao_don_hang(data: TaoDonHangRequest, user: NguoiDung, db: Session, ip_addr:
         raise HTTPException(status_code=403, detail="Tài khoản Quản trị viên không được phép đặt mua hàng")
     if not data.danhSachSanPham:
         raise HTTPException(status_code=400, detail="Giỏ hàng đang trống")
+    if data.phuongThucThanhToan == "sepay" and not da_cau_hinh():
+        raise HTTPException(status_code=503, detail="Thanh toán SePay tạm thời không khả dụng, vui lòng chọn phương thức khác")
 
     tong_tien = 0
     chi_tiet_items = []
 
     # Kiểm tra tồn kho & tính tổng tiền
-    for item in data.danhSachSanPham:
+    for item in sorted(data.danhSachSanPham, key=lambda mon: mon.sanPhamHoaId):
         hoa = (
             db.query(SanPhamHoa)
             .filter(SanPhamHoa.id == item.sanPhamHoaId, SanPhamHoa.dangMoBan == 1, SanPhamHoa.daXoa == 0)
@@ -58,13 +62,17 @@ def tao_don_hang(data: TaoDonHangRequest, user: NguoiDung, db: Session, ip_addr:
         return {"thongBao": "Khởi tạo đơn hàng thành công, đang chuyển sang VNPAY...",
                 "maDonHang": don_hang.maDonHang, "donHangId": don_hang.id,
                 "yeuCauThanhToanVnpay": True, "paymentUrl": payment_url}
+    if data.phuongThucThanhToan == "sepay":
+        return {"thongBao": "Đặt hàng thành công, vui lòng quét mã QR để thanh toán",
+                "maDonHang": don_hang.maDonHang, "donHangId": don_hang.id,
+                "yeuCauThanhToanSepay": True}
     return {"thongBao": "Đặt hàng thành công", "maDonHang": don_hang.maDonHang, "donHangId": don_hang.id}
 
 
 def lay_don_hang_cua_user(user: NguoiDung, db: Session):
     return (
         db.query(DonHang)
-        .options(joinedload(DonHang.chiTiet).joinedload(ChiTietDonHang.sanPham))
+        .options(joinedload(DonHang.chiTiet).joinedload(ChiTietDonHang.sanPham), selectinload(DonHang.giaoDichSepay))
         .filter(DonHang.nguoiDungId == user.id)
         .order_by(DonHang.id.desc())
         .all()
@@ -72,9 +80,19 @@ def lay_don_hang_cua_user(user: NguoiDung, db: Session):
 
 
 def huy_don_hang_cua_user(don_id: int, user: NguoiDung, db: Session):
+    user_id = user.id
+    cho_tra_sepay = db.query(DonHang.id).filter(
+        DonHang.id == don_id, DonHang.nguoiDungId == user_id, DonHang.phuongThucThanhToan == "sepay",
+        DonHang.trangThai == "choXacNhan", DonHang.trangThaiThanhToan == "chuaThanhToan",
+    ).first()
+    if cho_tra_sepay:
+        # Kéo tiền vừa chuyển về trước khi hủy, để không phải hoàn tiền. Đóng transaction trước khi gọi SePay.
+        db.commit()
+        if not dong_bo(bat_buoc=True):
+            raise HTTPException(status_code=409, detail="Chưa kiểm tra được giao dịch SePay, vui lòng thử hủy lại sau ít phút")
     don = (
         db.query(DonHang)
-        .filter(DonHang.id == don_id, DonHang.nguoiDungId == user.id)
+        .filter(DonHang.id == don_id, DonHang.nguoiDungId == user_id)
         .with_for_update()
         .first()
     )
@@ -82,22 +100,18 @@ def huy_don_hang_cua_user(don_id: int, user: NguoiDung, db: Session):
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn hàng")
     if don.phuongThucThanhToan == "chuyenKhoan" and don.trangThaiThanhToan == "daThanhToan":
         raise HTTPException(status_code=400, detail="Đơn hàng đã thanh toán qua VNPAY, vui lòng liên hệ cửa hàng để được hỗ trợ hoàn tiền")
+    if don.phuongThucThanhToan == "sepay" and don.trangThaiThanhToan == "daThanhToan":
+        raise HTTPException(status_code=400, detail="Đơn hàng đã thanh toán qua SePay, vui lòng liên hệ cửa hàng để được hỗ trợ hoàn tiền")
     if don.trangThai != "choXacNhan":
         raise HTTPException(
             status_code=400,
             detail="Không thể hủy đơn hàng đã được xác nhận hoặc đang vận chuyển",
         )
+    if don.phuongThucThanhToan == "sepay" and tong_da_nhan(db, don.id) > 0:
+        raise HTTPException(status_code=400, detail="Đơn hàng đã nhận được tiền chuyển khoản, vui lòng liên hệ cửa hàng để được hỗ trợ")
 
     try:
-        for chi_tiet in don.chiTiet:
-            hoa = (
-                db.query(SanPhamHoa)
-                .filter(SanPhamHoa.id == chi_tiet.sanPhamHoaId)
-                .with_for_update()
-                .first()
-            )
-            if hoa:
-                hoa.soLuongTon += chi_tiet.soLuong
+        hoan_ton_kho(don, db)
         don.trangThai = "daHuy"
         db.commit()
     except Exception:
@@ -191,7 +205,8 @@ def lay_tat_ca_don_hang(db: Session):
 
 
 def cap_nhat_trang_thai_don(don_id: int, data: CapNhatTrangThaiDonRequest, admin: NguoiDung, db: Session):
-    don = db.query(DonHang).filter(DonHang.id == don_id).first()
+    # Khóa đơn: tác vụ hủy đơn SePay quá hạn có thể chạy cùng lúc và hoàn kho hai lần.
+    don = db.query(DonHang).filter(DonHang.id == don_id).with_for_update().first()
     if not don:
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn hàng")
 
@@ -207,7 +222,9 @@ def cap_nhat_trang_thai_don(don_id: int, data: CapNhatTrangThaiDonRequest, admin
 
     don.trangThai = data.trangThai
     if data.trangThaiThanhToan:
-        don.trangThaiThanhToan = data.trangThaiThanhToan
+        # Trang admin có thể gửi trạng thái cũ: không ghi đè đơn SePay đã nhận đủ tiền.
+        if not (don.phuongThucThanhToan == "sepay" and tong_da_nhan(db, don.id) >= don.tongTien):
+            don.trangThaiThanhToan = data.trangThaiThanhToan
     elif data.trangThai == "hoanThanh" and don.phuongThucThanhToan == "tienMat":
         don.trangThaiThanhToan = "daThanhToan"
     don.nguoiDuyetId = admin.id
