@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Flower2, LayoutDashboard, ShoppingBag, Package, ScanLine, ClipboardList, LogOut, Moon, Sun, UserRound, Plus, Minus, Trash2, Upload, UploadCloud, LoaderCircle, ArrowRight, Search, RefreshCw, ChevronRight, Sparkles, Menu, X, Eye, Mail, Lock, Phone, User, Users, History, Settings, Store, ShieldCheck, Image as ImageIcon, Pencil, MapPin, CreditCard, AlertTriangle, Camera } from 'lucide-react'
+import { Flower2, LayoutDashboard, ShoppingBag, Package, ScanLine, ClipboardList, LogOut, Moon, Sun, UserRound, Plus, Minus, Trash2, Upload, UploadCloud, LoaderCircle, ArrowRight, Search, RefreshCw, ChevronRight, Sparkles, Menu, X, Eye, Mail, Lock, Phone, User, Users, History, Settings, Store, ShieldCheck, Image as ImageIcon, Pencil, MapPin, CreditCard, AlertTriangle, Camera, ArrowLeftRight } from 'lucide-react'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { CartProvider, useCart } from './context/CartContext'
 import { api, errorMessage, imageUrl } from './services/api'
@@ -9,6 +9,7 @@ import ShopPage from './pages/user/ShopPage'
 import MyOrders from './pages/user/MyOrders'
 import AiHistory from './pages/admin/AiHistory'
 import UserManagement from './pages/admin/UserManagement'
+import SepayReconcile from './pages/admin/SepayReconcile'
 import VnpayGateway from './pages/user/VnpayGateway'
 import VnpayReturn from './pages/user/VnpayReturn'
 import SepayPayment from './pages/user/SepayPayment'
@@ -16,14 +17,14 @@ import SepayPayment from './pages/user/SepayPayment'
 const money = (v) => new Intl.NumberFormat('vi-VN').format(Number(v || 0)) + ' ₫'
 const labels = [['cucHoaMi','Hoa Cúc Họa Mi'],['boCongAnh','Hoa Bồ Công Anh'],['hoaHong','Hoa Hồng'],['huongDuong','Hoa Hướng Dương'],['tulip','Hoa Tulip']]
 const statuses = [['choXacNhan','Chờ xác nhận'],['daXacNhan','Đã xác nhận'],['dangGiao','Đang giao'],['hoanThanh','Hoàn thành'],['daHuy','Đã hủy']]
-const sepayPaid = order => order.phuongThucThanhToan==='sepay'&&Number(order.soTienDaNhan)>=Number(order.tongTien)
+const sepayPaid = order => order.phuongThucThanhToan==='sepay'&&(Number(order.soTienDaNhan)>=Number(order.tongTien)||(order.trangThai==='daHuy'&&Number(order.soTienDaNhan)>0))
 function AppFrame() {
  const { user, signOut } = useAuth(), { quantity } = useCart(), navigate = useNavigate()
  const [dark,setDark]=useState(localStorage.getItem('theme')==='dark'), [mobile,setMobile]=useState(false)
  useEffect(()=>{document.documentElement.classList.toggle('dark',dark);localStorage.setItem('theme',dark?'dark':'light')},[dark])
  const admin=user?.vaiTro==='quanTriVien'
  const links=admin?[[LayoutDashboard,'Bảng điều khiển','/admin/dashboard'],[Package,'Quản lý sản phẩm','/admin/products'],[ClipboardList,'Quản lý đơn hàng','/admin/orders'],[ScanLine,'Nhận diện AI (SVM)','/admin/ai-test']]:[[ShoppingBag,'Cửa hàng hoa','/shop'],[ScanLine,'Tìm hoa bằng AI','/ai-search'],[ShoppingBag,'Giỏ hàng','/cart'],[ClipboardList,'Đơn hàng của tôi','/my-orders']]
- const systemLinks=admin?[[Users,'Quản lý người dùng','/admin/users'],[History,'Lịch sử nhận diện AI','/admin/ai-history'],[Settings,'Cài đặt hệ thống','/admin/settings'],[Store,'Xem cửa hàng','/shop']]:[]
+ const systemLinks=admin?[[Users,'Quản lý người dùng','/admin/users'],[History,'Lịch sử nhận diện AI','/admin/ai-history'],[ArrowLeftRight,'Đối soát SePay','/admin/sepay'],[Settings,'Cài đặt hệ thống','/admin/settings'],[Store,'Xem cửa hàng','/shop']]:[]
  return <div className="min-h-screen bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100">
    <aside className={`sidebar ${mobile?'mobile-open':''}`}>
     <button className="mobile-close" aria-label="Đóng thanh điều hướng" onClick={()=>setMobile(false)}><X/></button>
@@ -36,7 +37,7 @@ function AppFrame() {
    <main className={user?'main-content':'main-guest'}><button className="main-menu-button" aria-label="Mở thanh điều hướng" onClick={()=>setMobile(true)}><Menu size={19}/></button>
    <Routes><Route path="/" element={<Navigate to={user?(admin?'/admin/dashboard':'/shop'):'/shop'} replace/>}/>
     <Route path="/shop" element={<ShopPage/>}/><Route path="/ai" element={<Protected><AIPage/></Protected>}/><Route path="/ai-search" element={<Protected><AIPage/></Protected>}/><Route path="/cart" element={<Protected><Cart/></Protected>}/><Route path="/orders" element={<Protected><MyOrders/></Protected>}/><Route path="/my-orders" element={<Protected><MyOrders/></Protected>}/><Route path="/payment/sepay/:id" element={<Protected><SepayPayment/></Protected>}/>
-    <Route path="/admin/dashboard" element={<AdminOnly><Dashboard/></AdminOnly>}/><Route path="/admin/products" element={<AdminOnly><Products/></AdminOnly>}/><Route path="/admin/orders" element={<AdminOnly><OrderManagement/></AdminOnly>}/><Route path="/admin/ai" element={<AdminOnly><AIPage/></AdminOnly>}/><Route path="/admin/ai-test" element={<AdminOnly><AIPage/></AdminOnly>}/><Route path="/admin/users" element={<AdminOnly><UserManagement/></AdminOnly>}/><Route path="/admin/ai-history" element={<AdminOnly><AiHistory/></AdminOnly>}/><Route path="/admin/settings" element={<AdminOnly><SettingsPage/></AdminOnly>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes></main>
+    <Route path="/admin/dashboard" element={<AdminOnly><Dashboard/></AdminOnly>}/><Route path="/admin/products" element={<AdminOnly><Products/></AdminOnly>}/><Route path="/admin/orders" element={<AdminOnly><OrderManagement/></AdminOnly>}/><Route path="/admin/ai" element={<AdminOnly><AIPage/></AdminOnly>}/><Route path="/admin/ai-test" element={<AdminOnly><AIPage/></AdminOnly>}/><Route path="/admin/users" element={<AdminOnly><UserManagement/></AdminOnly>}/><Route path="/admin/ai-history" element={<AdminOnly><AiHistory/></AdminOnly>}/><Route path="/admin/sepay" element={<AdminOnly><SepayReconcile/></AdminOnly>}/><Route path="/admin/settings" element={<AdminOnly><SettingsPage/></AdminOnly>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes></main>
  </div>
 }
 function SidebarAccount({admin,onNavigate}){

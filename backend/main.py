@@ -2,7 +2,6 @@ import logging
 import os
 import threading
 from contextlib import asynccontextmanager
-from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -12,9 +11,6 @@ from models.entities import NguoiDung
 from controllers.auth_controller import bam_mat_khau
 from controllers.sepay_controller import chay_nen
 from controllers.sepay_helper import da_cau_hinh
-
-load_dotenv()
-
 from views import auth_router, flower_router, order_router
 from models.database import Base
 from models import entities  # noqa: F401 - register metadata tables

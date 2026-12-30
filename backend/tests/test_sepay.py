@@ -5,16 +5,23 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from fastapi import HTTPException
+# Đặt trước khi import: config.py bắt buộc có, và kiểm thử không bao giờ được nối database thật trong .env.
+os.environ.update(DATABASE_URL="sqlite://", JWT_SECRET="j" * 32, VNP_HASH_SECRET="v" * 32)
+patch("dotenv.load_dotenv").start()
+
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from controllers import sepay_controller, sepay_helper
+from controllers.auth_controller import tao_jwt_token
 from controllers.order_controller import cap_nhat_trang_thai_don, huy_don_hang_cua_user, tao_don_hang
-from models.database import Base
+from models.database import Base, get_db
 from models.entities import ChiTietDonHang, DonHang, GiaoDichSepay, NguoiDung, SanPhamHoa
-from models.schemas import CapNhatTrangThaiDonRequest, TaoDonHangRequest
+from models.schemas import CapNhatTrangThaiDonRequest, GanGiaoDichRequest, TaoDonHangRequest
+from views import order_router
 
 CAU_HINH = {
     "SEPAY_BANK": "MBBank", "SEPAY_ACCOUNT_NUMBER": "0123456789", "SEPAY_ACCOUNT_NAME": "",
@@ -85,6 +92,109 @@ class SepayTest(unittest.TestCase):
         self.db.expire_all()
         self.assertEqual((don.trangThai, don.trangThaiThanhToan, self.hoa.soLuongTon),
                          (trang_thai, thanh_toan, ton_kho))
+
+    def gan(self, ma_gd, ma_don=MA_DON):
+        self.db.commit()
+        return sepay_controller.gan_giao_dich(str(ma_gd), ma_don, self.db)
+
+    def loi_gan(self, ma_gd, ma_don=MA_DON):
+        with self.assertRaises(HTTPException) as loi:
+            self.gan(ma_gd, ma_don)
+        self.db.rollback()
+        return loi.exception.status_code
+
+    def test_admin_huy_don_tra_thieu_thi_can_hoan_tien(self):
+        don = self.tao_don()
+        self.dong_bo(gd(1, 40000))
+        self.db.expire_all()
+        data = CapNhatTrangThaiDonRequest(trangThai="daHuy", trangThaiThanhToan="chuaThanhToan")
+        with self.assertLogs(sepay_controller.log, "WARNING"):
+            cap_nhat_trang_thai_don(don.id, data, self.chu, self.db)
+        self.kiem_tra(don, "daHuy", "daThanhToan", 10)
+        self.assertIsNotNone(don.thoiGianThanhToan)
+        cap_nhat_trang_thai_don(don.id, data, self.chu, self.db)  # gửi lại trạng thái cũ
+        self.kiem_tra(don, "daHuy", "daThanhToan", 10)
+
+    def test_admin_huy_don_chua_nhan_tien_van_chua_thanh_toan(self):
+        don = self.tao_don()
+        data = CapNhatTrangThaiDonRequest(trangThai="daHuy", trangThaiThanhToan="chuaThanhToan")
+        cap_nhat_trang_thai_don(don.id, data, self.chu, self.db)
+        self.kiem_tra(don, "daHuy", "chuaThanhToan", 10)
+
+    def test_ma_gan_dung_luu_null_con_khong_co_ma_thi_khong_luu(self):
+        self.tao_don()
+        self.assertTrue(self.dong_bo(
+            gd(1, 100000, "ck dh 2026-0101 123"), gd(2, 100000, "hoc phi DH 2025"), gd(3, 100000, "tien nha"),
+            {**gd(4, 100000, "x"), "code": "DH20260101"}, gd(5, 0, "DH20260101"),
+        ))
+        self.assertEqual(self.da_luu(), {1: None, 4: None})
+
+    def test_gan_du_tien(self):
+        don = self.tao_don()
+        self.dong_bo(gd(1, 100000, "DH20260101"))
+        self.assertEqual([g["id"] for g in sepay_controller.giao_dich_chua_khop(self.db)], ["1"])
+        ket_qua = self.gan(1)
+        self.assertEqual((ket_qua["daNhan"], ket_qua["trangThaiThanhToan"]), (100000, "daThanhToan"))
+        self.kiem_tra(don, "choXacNhan", "daThanhToan", 8)
+        self.assertEqual((self.da_luu(), sepay_controller.giao_dich_chua_khop(self.db)), ({1: don.id}, []))
+
+    def test_gan_thieu_tien_roi_gan_them_cho_du(self):
+        don = self.tao_don()
+        self.dong_bo(gd(1, 40000, "DH20260101"), gd(2, 60000, "DH20260101"))
+        ket_qua = self.gan(1)
+        self.assertIn("còn thiếu 60.000", ket_qua["thongBao"])
+        self.kiem_tra(don, "choXacNhan", "chuaThanhToan", 8)
+        self.gan(2)
+        self.kiem_tra(don, "choXacNhan", "daThanhToan", 8)
+        self.dong_bo(gd(3, 50000, "DH20260101"))
+        self.assertEqual(self.loi_gan(3), 409)  # đơn đã đủ tiền
+        self.assertIsNone(self.da_luu()[3])
+
+    def test_gan_hai_lan_va_gan_sai(self):
+        self.tao_don()
+        cod = self.tao_don(ma="DH202601019999")
+        cod.phuongThucThanhToan = "tienMat"
+        self.dong_bo(gd(1, 40000, "DH20260101"), gd(2, 40000, "DH20260101"))
+        self.gan(1)
+        self.assertEqual(self.loi_gan(1), 409)
+        self.assertEqual(self.loi_gan(2, cod.maDonHang), 400)
+        self.assertEqual(self.loi_gan(2, "DH200000000000"), 404)
+        self.assertEqual(self.loi_gan(99), 404)
+        self.assertIsNone(self.da_luu()[2])
+
+    def test_gan_vao_don_da_huy(self):
+        don = self.tao_don(trangThai="daHuy")
+        self.dong_bo(gd(1, 40000, "DH20260101"))
+        with self.assertLogs(sepay_controller.log, "WARNING"):
+            ket_qua = self.gan(1)
+        self.assertIn("hoàn tiền", ket_qua["thongBao"])
+        self.kiem_tra(don, "daHuy", "daThanhToan", 8)
+
+    def test_api_doi_soat_chi_cho_quan_tri_vien(self):
+        app = FastAPI()
+        app.include_router(order_router.router)
+
+        def db_gia():
+            with self.Session() as db:
+                yield db
+
+        app.dependency_overrides[get_db] = db_gia
+        client = TestClient(app)
+        quan_tri = NguoiDung(hoTen="Admin", email="c@example.com", matKhau="x", vaiTro="quanTriVien")
+        self.db.add(quan_tri)
+        self.db.commit()
+        self.tao_don()
+        self.dong_bo(gd(1, 100000, "DH20260101"))
+        khach, admin = ({"Authorization": f"Bearer {tao_jwt_token(u)}"} for u in (self.chu, quan_tri))
+        self.db.commit()
+        goc, than = "/api/don-hang/admin/sepay", {"maDonHang": f"  {MA_DON.lower()} "}
+
+        self.assertEqual(GanGiaoDichRequest(**than).maDonHang, MA_DON)
+        self.assertEqual(client.get(f"{goc}/chua-khop", headers=khach).status_code, 403)
+        self.assertEqual(client.put(f"{goc}/1/gan", headers=khach, json=than).status_code, 403)
+        self.assertEqual(self.da_luu(), {1: None})
+        self.assertEqual(client.get(f"{goc}/chua-khop", headers=admin).json()[0]["soTien"], 100000)
+        self.assertEqual(client.put(f"{goc}/1/gan", headers=admin, json=than).json()["maDonHang"], MA_DON)
 
     def test_tim_ma_don_co_nhieu_cua_ngan_hang(self):
         self.assertEqual(sepay_helper.tim_ma_don("MBVCB.123 dh 2026-0101.1234 FT99"), MA_DON)

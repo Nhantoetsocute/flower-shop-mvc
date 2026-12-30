@@ -2,14 +2,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session, joinedload, selectinload
 from models.database import get_db
 from models.entities import NguoiDung, DonHang, ChiTietDonHang
-from models.schemas import TaoDonHangRequest, CapNhatTrangThaiDonRequest
+from models.schemas import TaoDonHangRequest, CapNhatTrangThaiDonRequest, GanGiaoDichRequest
 from controllers.auth_controller import lay_nguoi_dung_hien_tai, yeu_cau_quan_tri_vien
 from controllers.order_controller import (
     tao_don_hang, cap_nhat_trang_thai_don,
     lay_don_hang_cua_user, huy_don_hang_cua_user,
     tao_lai_thanh_toan_vnpay, xac_thuc_ket_qua_vnpay, tao_phan_hoi_vnpay_test,
 )
-from controllers.sepay_controller import trang_thai_thanh_toan_sepay
+from controllers.sepay_controller import trang_thai_thanh_toan_sepay, giao_dich_chua_khop, gan_giao_dich
 
 router = APIRouter(prefix="/api/don-hang", tags=["Quản lý Đơn hàng"])
 
@@ -157,6 +157,24 @@ def danh_sach_don_admin(
             } if item.sanPham else None),
         } for item in order.chiTiet],
     } for order in orders]
+
+
+@router.get("/admin/sepay/chua-khop")
+def danh_sach_giao_dich_chua_khop(
+    admin: NguoiDung = Depends(yeu_cau_quan_tri_vien),
+    db: Session = Depends(get_db),
+):
+    return giao_dich_chua_khop(db)
+
+
+@router.put("/admin/sepay/{giao_dich_id}/gan")
+def gan_giao_dich_vao_don(
+    giao_dich_id: str,
+    data: GanGiaoDichRequest,
+    admin: NguoiDung = Depends(yeu_cau_quan_tri_vien),
+    db: Session = Depends(get_db),
+):
+    return gan_giao_dich(giao_dich_id, data.maDonHang, db)
 
 
 @router.put("/admin/{don_id}/trang-thai")

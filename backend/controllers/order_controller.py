@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from models.entities import DonHang, ChiTietDonHang, SanPhamHoa, NguoiDung
 from models.schemas import TaoDonHangRequest, CapNhatTrangThaiDonRequest
 from controllers.vnpay_helper import tao_url_thanh_toan_vnpay, kiem_tra_chu_ky_vnpay, tao_url_ket_qua_test, VNP_TMN_CODE
-from controllers.sepay_controller import dong_bo, hoan_ton_kho, tong_da_nhan
+from controllers.sepay_controller import cap_nhat_thanh_toan, dong_bo, hoan_ton_kho, tong_da_nhan
 from controllers.sepay_helper import da_cau_hinh
 
 
@@ -221,9 +221,10 @@ def cap_nhat_trang_thai_don(don_id: int, data: CapNhatTrangThaiDonRequest, admin
                 hoa.soLuongTon += ct.soLuong
 
     don.trangThai = data.trangThai
+    da_nhan = cap_nhat_thanh_toan(don, db) if don.phuongThucThanhToan == "sepay" else 0
     if data.trangThaiThanhToan:
-        # Trang admin có thể gửi trạng thái cũ: không ghi đè đơn SePay đã nhận đủ tiền.
-        if not (don.phuongThucThanhToan == "sepay" and tong_da_nhan(db, don.id) >= don.tongTien):
+        # Trang admin có thể gửi trạng thái cũ: không ghi đè đơn SePay đã nhận đủ tiền, hoặc đã hủy mà còn giữ tiền.
+        if not (da_nhan > 0 and (don.trangThai == "daHuy" or da_nhan >= don.tongTien)):
             don.trangThaiThanhToan = data.trangThaiThanhToan
     elif data.trangThai == "hoanThanh" and don.phuongThucThanhToan == "tienMat":
         don.trangThaiThanhToan = "daThanhToan"

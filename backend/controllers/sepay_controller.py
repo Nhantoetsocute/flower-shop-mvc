@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from controllers.sepay_helper import (
-    HET_HAN_SAU_PHUT, SepayQuaGioiHan, cau_hinh, da_cau_hinh, lay_giao_dich, tao_url_qr, tim_ma_don,
+    HET_HAN_SAU_PHUT, SepayQuaGioiHan, cau_hinh, co_ma_gan_dung, da_cau_hinh, lay_giao_dich, tao_url_qr, tim_ma_don,
 )
 from models.database import SessionLocal
 from models.entities import DonHang, GiaoDichSepay, NguoiDung, SanPhamHoa
@@ -47,6 +47,19 @@ def tong_da_nhan(db: Session, don_id: int) -> int:
     )
 
 
+def cap_nhat_thanh_toan(don: DonHang, db: Session) -> int:
+    """Quy tắc đã thanh toán chung cho đồng bộ, đối soát và admin cập nhật đơn. Gọi sau khi đã khóa đơn."""
+    da_nhan = tong_da_nhan(db, don.id)
+    if da_nhan > 0:
+        if don.trangThai == "daHuy":
+            log.warning("Đơn %s đã hủy nhưng vẫn nhận được tiền, cần hoàn tiền cho khách", don.maDonHang)
+        # Đơn đã hủy mà có tiền, dù thiếu, cũng đánh dấu để quản trị viên thấy và hoàn tiền.
+        if don.trangThaiThanhToan != "daThanhToan" and (don.trangThai == "daHuy" or da_nhan >= don.tongTien):
+            don.trangThaiThanhToan = "daThanhToan"
+            don.thoiGianThanhToan = func.now()
+    return da_nhan
+
+
 def _gio_db(db: Session) -> datetime:
     # ngayTao do database sinh ra nên phải so với đồng hồ của database.
     return db.query(func.current_timestamp()).scalar()
@@ -70,12 +83,14 @@ def _lay_tu_ngay() -> str:
 def xu_ly_giao_dich(gd: dict):
     ma_don = tim_ma_don(gd["noiDung"]) or tim_ma_don(gd["code"])
     # Giao dịch không liên quan là chuyện riêng của chủ tài khoản: không lưu.
-    if not ma_don or not gd["soTien"] or gd["soTien"] <= 0:
+    if not (ma_don or co_ma_gan_dung(gd["noiDung"]) or co_ma_gan_dung(gd["code"])):
+        return
+    if not gd["soTien"] or gd["soTien"] <= 0:
         return
     with SessionLocal() as db:
         if db.get(GiaoDichSepay, gd["id"]):
             return
-        don = db.query(DonHang).filter(DonHang.maDonHang == ma_don).with_for_update().first()
+        don = db.query(DonHang).filter(DonHang.maDonHang == ma_don).with_for_update().first() if ma_don else None
         if don and don.phuongThucThanhToan != "sepay":
             don = None
         db.add(GiaoDichSepay(
@@ -90,16 +105,9 @@ def xu_ly_giao_dich(gd: dict):
                 return
             raise
         if not don:
-            log.warning("Giao dịch SePay %s có mã %s nhưng không khớp đơn SePay nào, cần đối soát", gd["id"], ma_don)
+            log.warning("Giao dịch SePay %s có mã đơn nhưng không khớp đơn SePay nào, cần đối soát", gd["id"])
         else:
-            if don.trangThai == "daHuy":
-                log.warning("Đơn %s đã hủy nhưng vẫn nhận được tiền, cần hoàn tiền cho khách", don.maDonHang)
-            # Đơn đã hủy mà có tiền, dù thiếu, cũng đánh dấu để quản trị viên thấy và hoàn tiền.
-            if don.trangThaiThanhToan != "daThanhToan" and (
-                don.trangThai == "daHuy" or tong_da_nhan(db, don.id) >= don.tongTien
-            ):
-                don.trangThaiThanhToan = "daThanhToan"
-                don.thoiGianThanhToan = func.now()
+            cap_nhat_thanh_toan(don, db)
         db.commit()
 
 
@@ -160,6 +168,51 @@ def chay_nen(dung: threading.Event):
             dong_bo_va_huy_don_qua_han()
         except Exception:
             log.exception("Lỗi tác vụ nền SePay")
+
+
+def giao_dich_chua_khop(db: Session):
+    rows = (
+        db.query(GiaoDichSepay).filter(GiaoDichSepay.donHangId.is_(None))
+        .order_by(GiaoDichSepay.ngayNhan.desc()).all()
+    )
+    return [{
+        "id": gd.id, "soTien": gd.soTien, "noiDung": gd.noiDung,
+        "maThamChieu": gd.maThamChieu, "ngayNhan": gd.ngayNhan,
+    } for gd in rows]
+
+
+def gan_giao_dich(giao_dich_id: str, ma_don: str, db: Session):
+    # Khóa đơn trước rồi mới khóa giao dịch (cùng thứ tự với lúc đồng bộ) để không khóa chéo nhau.
+    don = db.query(DonHang).filter(DonHang.maDonHang == ma_don).with_for_update().first()
+    if not don:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn hàng")
+    giao_dich = db.query(GiaoDichSepay).filter(GiaoDichSepay.id == giao_dich_id).with_for_update().first()
+    if not giao_dich:
+        raise HTTPException(status_code=404, detail="Không tìm thấy giao dịch")
+    if don.phuongThucThanhToan != "sepay":
+        raise HTTPException(status_code=400, detail="Đơn hàng này không thanh toán qua SePay")
+    if giao_dich.donHangId is not None:
+        raise HTTPException(status_code=409, detail="Giao dịch này đã được gán cho một đơn hàng")
+    # Gán không hoàn tác được: chặn nhầm sang đơn đã đủ tiền.
+    if tong_da_nhan(db, don.id) >= don.tongTien:
+        raise HTTPException(status_code=409, detail=f"Đơn {don.maDonHang} đã nhận đủ tiền, hãy kiểm tra lại mã đơn")
+
+    giao_dich.donHangId = don.id
+    db.flush()  # autoflush đang tắt: ghi trước để tổng tiền tính cả giao dịch này
+    da_nhan = cap_nhat_thanh_toan(don, db)
+    if don.trangThai == "daHuy":
+        thong_bao = f"Đã gán giao dịch. Đơn {don.maDonHang} đã hủy, cần hoàn tiền cho khách"
+    elif da_nhan < don.tongTien:
+        con_thieu = f"{math.ceil(don.tongTien - da_nhan):,}".replace(",", ".")
+        thong_bao = f"Đã gán giao dịch. Đơn {don.maDonHang} còn thiếu {con_thieu} ₫"
+    else:
+        thong_bao = f"Đã gán giao dịch. Đơn {don.maDonHang} đã nhận đủ tiền"
+    ket_qua = {
+        "thongBao": thong_bao, "maDonHang": don.maDonHang, "daNhan": da_nhan, "tongTien": float(don.tongTien),
+        "trangThai": don.trangThai, "trangThaiThanhToan": don.trangThaiThanhToan,
+    }
+    db.commit()
+    return ket_qua
 
 
 def trang_thai_thanh_toan_sepay(don_id: int, user: NguoiDung, db: Session):

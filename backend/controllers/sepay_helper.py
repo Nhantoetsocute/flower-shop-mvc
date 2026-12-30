@@ -38,10 +38,22 @@ def da_cau_hinh() -> bool:
     )
 
 
-def tim_ma_don(noi_dung):
+def _chuan_hoa(noi_dung) -> str:
     # Ngân hàng/khách hay chèn khoảng trắng, dấu câu hoặc đổi hoa thường trong nội dung.
-    khop = re.search(r"DH20[0-9]{10}", re.sub(r"[^A-Z0-9]", "", str(noi_dung or "").upper()))
+    return re.sub(r"[^A-Z0-9]", "", str(noi_dung or "").upper())
+
+
+def tim_ma_don(noi_dung):
+    khop = re.search(r"DH20[0-9]{10}", _chuan_hoa(noi_dung))
     return khop.group() if khop else None
+
+
+def co_ma_gan_dung(noi_dung) -> bool:
+    """Mã đơn ghi thiếu/sai: đủ để lưu lại cho quản trị viên đối soát.
+
+    Cần 6 số để không lưu nhầm tiền riêng như "hoc phi DH 2025".
+    """
+    return bool(re.search(r"DH20[0-9]{4}", _chuan_hoa(noi_dung)))
 
 
 def tao_url_qr(noi_dung: str, so_tien: int) -> str:
