@@ -6,8 +6,10 @@ from decimal import Decimal
 from urllib.parse import quote_plus, urlencode
 from zoneinfo import ZoneInfo
 
+from config import bat_buoc
+
 VNP_TMN_CODE = os.getenv("VNP_TMN_CODE", "SANDBOX_DEMO")
-VNP_HASH_SECRET = os.getenv("VNP_HASH_SECRET", "FLOWERAI_VNPAY_SECRET_KEY_2026")
+VNP_HASH_SECRET = bat_buoc("VNP_HASH_SECRET", 32)
 VNP_URL = os.getenv("VNP_URL", "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html")
 VNP_RETURN_URL = os.getenv("VNP_RETURN_URL", "http://localhost:5173/payment/vnpay-return")
 

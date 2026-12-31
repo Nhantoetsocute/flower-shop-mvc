@@ -1,6 +1,7 @@
+import logging
 import os
+import threading
 from contextlib import asynccontextmanager
-from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -8,9 +9,8 @@ from sqlalchemy import inspect, text
 from models.database import SessionLocal, engine
 from models.entities import NguoiDung
 from controllers.auth_controller import bam_mat_khau
-
-load_dotenv()
-
+from controllers.sepay_controller import chay_nen
+from controllers.sepay_helper import da_cau_hinh
 from views import auth_router, flower_router, order_router
 from models.database import Base
 from models import entities  # noqa: F401 - register metadata tables
@@ -24,7 +24,7 @@ async def lifespan(app: FastAPI):
         columns = {column["name"] for column in inspect(connection).get_columns("nguoiDung")}
         if "anhDaiDien" not in columns:
             connection.execute(text("ALTER TABLE `nguoiDung` ADD COLUMN `anhDaiDien` VARCHAR(255) NULL"))
-        order_columns = {column["name"] for column in inspect(connection).get_columns("donHang")}
+        order_columns = {column["name"]: column["type"] for column in inspect(connection).get_columns("donHang")}
         for column, definition in (
             ("maGiaoDichVnpay", "VARCHAR(50) NULL"),
             ("nganHangVnpay", "VARCHAR(30) NULL"),
@@ -32,6 +32,11 @@ async def lifespan(app: FastAPI):
         ):
             if column not in order_columns:
                 connection.execute(text(f"ALTER TABLE `donHang` ADD COLUMN `{column}` {definition}"))
+        if "sepay" not in getattr(order_columns["phuongThucThanhToan"], "enums", ["sepay"]):
+            connection.execute(text(
+                "ALTER TABLE `donHang` MODIFY COLUMN `phuongThucThanhToan` "
+                "ENUM('tienMat','chuyenKhoan','sepay') NOT NULL DEFAULT 'tienMat'"
+            ))
     Base.metadata.create_all(bind=engine)
     # Tự động chuẩn hóa mật khẩu mẫu thành '123456' nếu đang dùng chuỗi giả lập từ file SQL
     db = SessionLocal()
@@ -43,7 +48,13 @@ async def lifespan(app: FastAPI):
         db.commit()
     finally:
         db.close()
+    dung_sepay = threading.Event()
+    if da_cau_hinh():
+        threading.Thread(target=chay_nen, args=(dung_sepay,), daemon=True).start()
+    elif os.getenv("SEPAY_API_TOKEN"):
+        logging.getLogger(__name__).warning("Cấu hình SEPAY_* chưa hợp lệ, thanh toán SePay đang tắt")
     yield
+    dung_sepay.set()
 
 
 app = FastAPI(

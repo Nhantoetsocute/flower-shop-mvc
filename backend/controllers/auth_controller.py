@@ -4,11 +4,12 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
+from config import bat_buoc
 from models.database import get_db
 from models.entities import NguoiDung
 from models.schemas import DangKyRequest, DangNhapRequest
 
-SECRET_KEY = "flower_shop_mvc_secret_key_2026"
+SECRET_KEY = bat_buoc("JWT_SECRET", 32)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
 

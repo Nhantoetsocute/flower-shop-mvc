@@ -1,7 +1,8 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
+from config import bat_buoc
 
-DATABASE_URL = "mysql+pymysql://root:181197@localhost:3306/quanLyBanHoa?charset=utf8mb4"
+DATABASE_URL = bat_buoc("DATABASE_URL")
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=3600)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

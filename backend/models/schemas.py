@@ -1,5 +1,5 @@
-from typing import List, Optional, Literal
-from pydantic import BaseModel, EmailStr, Field
+from typing import Annotated, List, Optional, Literal
+from pydantic import BaseModel, EmailStr, Field, StringConstraints
 
 
 # --- AUTH SCHEMAS ---
@@ -72,10 +72,14 @@ class TaoDonHangRequest(BaseModel):
     sdtNguoiNhan: str
     diaChiGiao: str
     ghiChu: Optional[str] = None
-    phuongThucThanhToan: Literal["tienMat", "chuyenKhoan"] = "tienMat"
+    phuongThucThanhToan: Literal["tienMat", "chuyenKhoan", "sepay"] = "tienMat"
     danhSachSanPham: List[MonHangItem]
 
 
 class CapNhatTrangThaiDonRequest(BaseModel):
     trangThai: Literal["choXacNhan", "daXacNhan", "dangGiao", "hoanThanh", "daHuy"]
     trangThaiThanhToan: Optional[Literal["chuaThanhToan", "daThanhToan"]] = None
+
+
+class GanGiaoDichRequest(BaseModel):
+    maDonHang: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1, max_length=30)]
